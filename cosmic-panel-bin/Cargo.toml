@@ -28,7 +28,7 @@ cctk = { package = "cosmic-client-toolkit", git = "https://github.com/pop-os/cos
 cosmic-protocols = { git = "https://github.com/pop-os/cosmic-protocols", default-features = false, features = [
     "client",
     "server",
-], rev = "a7d2d7a" }
+] }
 # cctk = { package = "cosmic-client-toolkit", path = "../../cosmic-protocols/client-toolkit" }
 wayland-egl = "0.32.11"
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
