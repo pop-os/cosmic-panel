@@ -1,47 +1,35 @@
-use std::cell::{Cell, RefCell};
-use std::ffi::OsString;
-use std::os::fd::OwnedFd;
-use std::os::unix::prelude::AsRawFd;
+use std::cell::RefCell;
+use std::mem;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use std::{fs, mem, panic};
 
 use crate::iced::elements::PopupMappedInternal;
 use crate::iced::elements::target::SpaceTarget;
-use crate::space::panel_space::ClientShrinkSize;
-use crate::space_container::SpaceContainer;
-use crate::xdg_shell_wrapper::client::handlers::overlap::{OverlapNotificationV1, OverlapNotifyV1};
+use crate::xdg_shell_wrapper::client::handlers::overlap::OverlapNotifyV1;
 use crate::xdg_shell_wrapper::client_state::ClientFocus;
 use crate::xdg_shell_wrapper::server_state::ServerPointerFocus;
 use crate::xdg_shell_wrapper::shared_state::GlobalState;
 use crate::xdg_shell_wrapper::space::{
-    PanelPopup, SpaceEvent, Visibility, WrapperPopup, WrapperPopupState, WrapperSpace,
+    PanelPopup, Visibility, WrapperPopup, WrapperPopupState, WrapperSpace,
 };
-use crate::xdg_shell_wrapper::util::get_client_sock;
 use crate::xdg_shell_wrapper::wp_fractional_scaling::FractionalScalingManager;
-use crate::xdg_shell_wrapper::wp_security_context::{SecurityContext, SecurityContextManager};
+use crate::xdg_shell_wrapper::wp_security_context::SecurityContextManager;
 use crate::xdg_shell_wrapper::wp_viewporter::ViewporterState;
 use anyhow::bail;
 use calloop::timer::Timer;
 use cctk::wayland_client::protocol::wl_pointer::WlPointer;
 use cctk::wayland_client::protocol::wl_seat;
 use cosmic::iced::id;
-use cosmic_panel_config::{CosmicPanelConfig, CosmicPanelOuput, NAME, Side};
-use freedesktop_desktop_entry::{self, DesktopEntry, Iter};
+use cosmic_panel_config::{CosmicPanelConfig, CosmicPanelOuput};
 use itertools::izip;
-use launch_pad::process::Process;
 use sctk::compositor::{CompositorState, Region};
 use sctk::output::OutputInfo;
 use sctk::reexports::client::protocol::{wl_output as c_wl_output, wl_surface as c_wl_surface};
 use sctk::reexports::client::{Connection, Proxy, QueueHandle};
 use sctk::seat::pointer::{BTN_LEFT, PointerEvent};
 use sctk::shell::WaylandSurface;
-use sctk::shell::wlr_layer::{
-    KeyboardInteractivity, Layer, LayerShell, LayerSurface, LayerSurfaceConfigure, SurfaceKind,
-};
+use sctk::shell::wlr_layer::{LayerShell, LayerSurface, LayerSurfaceConfigure};
 use sctk::shell::xdg::popup;
-use shlex::Shlex;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::desktop::space::SpaceElement;
@@ -50,18 +38,15 @@ use smithay::desktop::{PopupManager, Space, Window};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface as s_WlSurface;
 use smithay::reexports::wayland_server::{self, DisplayHandle, Resource};
-use smithay::utils::{Logical, Rectangle, Size};
+use smithay::utils::{Logical, Rectangle};
 use smithay::wayland::compositor::{SurfaceAttributes, with_states};
 use smithay::wayland::fractional_scale::with_fractional_scale;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::xdg::{PopupSurface, PositionerState, SurfaceCachedState};
-use tokio::sync::oneshot;
-use tracing::{error, error_span, info, info_span, trace};
-use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1;
+use tracing::{error, info};
 
 use crate::iced::elements::{CosmicMappedInternal, PanelSpaceElement};
-use crate::space::AppletMsg;
-use crate::space::panel_space::{AppletAutoClickAnchor, PanelClient};
+use crate::space::panel_space::AppletAutoClickAnchor;
 
 use super::PanelSpace;
 use super::layout::OverflowSection;
@@ -379,438 +364,10 @@ impl WrapperSpace for PanelSpace {
         security_context_manager: Option<SecurityContextManager>,
     ) -> anyhow::Result<()> {
         info!("Spawning applets");
-        let mut left_guard = self.clients_left.lock().unwrap();
-        let mut center_guard = self.clients_center.lock().unwrap();
-        let mut right_guard = self.clients_right.lock().unwrap();
-
-        if left_guard.is_empty() && center_guard.is_empty() && right_guard.is_empty() {
-            *left_guard = self
-                .config
-                .plugins_left()
-                .as_ref()
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|name| {
-                    let (c, s) = get_client_sock(&mut display);
-                    PanelClient::new(name, None, c, Some(s))
-                })
-                .collect();
-
-            *center_guard = self
-                .config
-                .plugins_center()
-                .as_ref()
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|name| {
-                    let (c, s) = get_client_sock(&mut display);
-                    PanelClient::new(name, None, c, Some(s))
-                })
-                .collect();
-
-            *right_guard = self
-                .config
-                .plugins_right()
-                .as_ref()
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|name| {
-                    let (c, s) = get_client_sock(&mut display);
-                    PanelClient::new(name, None, c, Some(s))
-                })
-                .collect();
-
-            let mut desktop_ids: Vec<_> = left_guard
-                .iter_mut()
-                .map(|c| (c, self.clients_left.clone(), Side::WingStart))
-                .chain(
-                    center_guard.iter_mut().map(|c| (c, self.clients_center.clone(), Side::Center)),
-                )
-                .chain(
-                    right_guard.iter_mut().map(|c| (c, self.clients_right.clone(), Side::WingEnd)),
-                )
-                .collect();
-
-            let active_output =
-                self.output.as_ref().and_then(|o| o.2.name.clone()).unwrap_or_default();
-
-            let config_anchor = ron::ser::to_string(&self.config.anchor).unwrap_or_default();
-            let config_bg = ron::ser::to_string(&self.config.background).unwrap_or_default();
-            let config_spacing = ron::ser::to_string(&self.config.spacing).unwrap_or_default();
-            let config_padding_overlap =
-                ron::ser::to_string(&self.config.padding_overlap()).unwrap_or_default();
-            let config_name = self.config.name.clone();
-            let env_vars = vec![
-                ("COSMIC_PANEL_NAME".to_string(), config_name),
-                ("COSMIC_PANEL_OUTPUT".to_string(), active_output.clone()),
-                ("COSMIC_PANEL_SPACING".to_string(), config_spacing),
-                ("COSMIC_PANEL_ANCHOR".to_string(), config_anchor),
-                ("COSMIC_PANEL_BACKGROUND".to_string(), config_bg),
-                ("COSMIC_PANEL_PADDING_OVERLAP".to_string(), config_padding_overlap),
-            ];
-            info!("{:?}", &desktop_ids);
-
-            let mut max_minimize_priority: u32 = 0;
-
-            let mut panel_clients: Vec<(&mut PanelClient, Arc<Mutex<Vec<PanelClient>>>, Side)> =
-                Vec::new();
-            let locales = freedesktop_desktop_entry::get_languages_from_env();
-
-            for path in Iter::new(freedesktop_desktop_entry::default_paths()) {
-                // This way each applet is at most started once,
-                // even if multiple desktop files in different directories match
-                if let Some(position) =
-                    desktop_ids.iter().position(|(PanelClient { name, .. }, ..)| {
-                        Some(OsString::from(name).as_os_str()) == path.file_stem()
-                    })
-                {
-                    let (panel_client, my_list, panel_side) = desktop_ids.remove(position);
-                    info!(panel_client.name);
-
-                    if let Ok(bytes) = fs::read_to_string(&path)
-                        && let Ok(entry) = DesktopEntry::from_str(&path, &bytes, Some(&locales))
-                        && let Some(exec) = entry.exec()
-                    {
-                        panel_client.path = Some(path.clone());
-                        panel_client.exec = Some(exec.to_string());
-                        panel_client.requests_wayland_display =
-                            Some(entry.desktop_entry("X-HostWaylandDisplay").is_some());
-                        panel_client.shrink_min_size = entry
-                            .desktop_entry("X-OverflowMinSize")
-                            .or_else(|| entry.desktop_entry("X-CosmicOverflowMinSize"))
-                            .and_then(|x| x.parse::<u32>().ok())
-                            .map(ClientShrinkSize::AppletUnit);
-                        panel_client.shrink_priority = entry
-                            .desktop_entry("X-OverflowPriority")
-                            .or_else(|| entry.desktop_entry("X-CosmicOverflowPriority"))
-                            .and_then(|x| x.parse::<u32>().ok());
-                        panel_client.padding_shrinkable = entry
-                            .desktop_entry("X-CosmicShrinkable")
-                            .map(|x| x == "true")
-                            .unwrap_or_default();
-
-                        panel_client.minimize_priority = if let Some(x_minimize_entry) =
-                            entry.desktop_entry("X-MinimizeApplet")
-                        {
-                            match x_minimize_entry.parse::<u32>() {
-                                Ok(p) => {
-                                    max_minimize_priority = max_minimize_priority.max(p);
-                                    Some(p)
-                                },
-                                Err(_) => Some(0),
-                            }
-                        } else {
-                            None
-                        };
-
-                        panel_client.auto_popup_hover_press = entry
-                            .desktop_entry("X-CosmicHoverPopup")
-                            .map(|v| v.parse::<AppletAutoClickAnchor>().unwrap_or_default());
-
-                        panel_client.is_notification_applet =
-                            Some(entry.desktop_entry("X-NotificationsApplet").is_some());
-
-                        panel_clients.push((panel_client, my_list, panel_side));
-                    }
-                }
-            }
-
-            // only allow 1 per panel
-            let mut has_minimize = false;
-            for (panel_client, my_list, panel_side) in panel_clients {
-                if panel_client.exec.is_none() {
-                    continue;
-                }
-
-                let Some(socket) = panel_client.stream.take() else {
-                    error!("Failed to get socket for {}", &panel_client.name);
-                    continue;
-                };
-
-                // Ensure there is only one applet per panel with minimize
-                panel_client.minimize_priority = if panel_client
-                    .minimize_priority
-                    .is_some_and(|x| x == max_minimize_priority && !has_minimize)
-                {
-                    has_minimize = true;
-                    Some(max_minimize_priority)
-                } else {
-                    None
-                };
-
-                let is_notification_applet = panel_client.is_notification_applet.unwrap_or(false);
-                let requests_wayland_display =
-                    panel_client.requests_wayland_display.unwrap_or(false);
-
-                let mut exec_iter = Shlex::new(panel_client.exec.as_deref().unwrap());
-                let exec = exec_iter.next().expect("exec parameter must contain at least on word");
-
-                let mut args = Vec::new();
-                for arg in exec_iter {
-                    trace!("child argument: {}", &arg);
-                    args.push(arg);
-                }
-                let mut fds = Vec::with_capacity(2);
-                let mut applet_env = Vec::new();
-                applet_env.push((
-                    "X_MINIMIZE_APPLET".to_string(),
-                    panel_client.minimize_priority.is_some().to_string(),
-                ));
-                let config_size =
-                    ron::ser::to_string(&self.config.get_effective_applet_size(panel_side))
-                        .unwrap_or_default();
-                applet_env.push(("COSMIC_PANEL_SIZE".to_string(), config_size));
-                if requests_wayland_display
-                    && let Some(security_context_manager) = security_context_manager.as_ref()
-                {
-                    match security_context_manager.create_listener::<SpaceContainer>(qh) {
-                        Ok(security_context) => {
-                            security_context.set_sandbox_engine(NAME.to_string());
-                            security_context.set_app_id(panel_client.name.clone());
-                            security_context.set_instance_id(format!(
-                                "{}.{}",
-                                panel_client.name, active_output
-                            ));
-                            security_context.commit();
-
-                            let data = security_context.data::<SecurityContext>().unwrap();
-                            let privileged_socket = data.conn.lock().unwrap().take().unwrap();
-                            applet_env.push((
-                                "X_PRIVILEGED_WAYLAND_SOCKET".to_string(),
-                                privileged_socket.0.as_raw_fd().to_string(),
-                            ));
-
-                            fds.push(privileged_socket.0.into());
-                            panel_client.security_ctx = Some(security_context);
-                        },
-                        Err(why) => {
-                            error!(?why, "Failed to create a listener");
-                        },
-                    }
-                }
-
-                for (key, val) in &env_vars {
-                    if !requests_wayland_display && *key == "WAYLAND_DISPLAY" {
-                        continue;
-                    }
-                    applet_env.push((key.clone(), val.clone()));
-                }
-                applet_env.push(("WAYLAND_SOCKET".to_string(), socket.as_raw_fd().to_string()));
-
-                fds.push(socket.into());
-                let display_handle = display.clone();
-                let applet_tx_clone = self.shared.applet_tx.clone();
-                let id_clone = panel_client.name.clone();
-                let id_clone_info = panel_client.name.clone();
-                let id_clone_err = panel_client.name.clone();
-                let Some(client) = panel_client.client.as_ref() else {
-                    panic!("Failed to get client");
-                };
-                let client_id = client.id();
-                let client_id_info = client.id();
-                let client_id_err = client.id();
-                let security_context_manager_clone = security_context_manager.clone();
-                let qh_clone = qh.clone();
-
-                // arg forwarding WAYLAND_SOCKET is required
-                // env must be passed in args
-                let is_flatpak = panel_client.is_flatpak();
-
-                if is_flatpak {
-                    args.insert(
-                        args.len().saturating_sub(2),
-                        "--socket=inherit-wayland-socket".to_string(),
-                    );
-                    args.insert(args.len().saturating_sub(2), "--die-with-parent".to_string());
-                    for (k, v) in &applet_env {
-                        args.insert(args.len().saturating_sub(2), format!("--env={k}={v}"))
-                    }
-                }
-                trace!("child: {}, {:?} {:?}", &exec, args, applet_env);
-
-                info!("Starting: {}", exec);
-                let active_output = active_output.clone();
-
-                let mut process = Process::new()
-                    .with_executable(&exec)
-                    .with_args(args.clone())
-                    .with_on_stderr(move |_, _, out| {
-                        // TODO why is span not included in logs to journald
-                        let id_clone = id_clone_err.clone();
-                        let client_id = client_id_err.clone();
-
-                        async move {
-                            error_span!("stderr", client = ?client_id).in_scope(|| {
-                                error!("{}: {}", id_clone, out);
-                            });
-                        }
-                    })
-                    .with_on_stdout(move |_, _, out| {
-                        let id_clone = id_clone_info.clone();
-                        let client_id = client_id_info.clone();
-                        // TODO why is span not included in logs to journald
-                        async move {
-                            info_span!("stdout", client = ?client_id).in_scope(|| {
-                                info!("{}: {}", id_clone, out);
-                            });
-                        }
-                    })
-                    .with_on_exit(move |mut pman, key, err_code, is_restarting| {
-                        let id_clone = id_clone.clone();
-
-                        if let Some(err_code) = err_code {
-                            error_span!("stderr", client = ?client_id).in_scope(|| {
-                                error!("{}: exited with code {}", id_clone, err_code);
-                            });
-                        } else {
-                            info_span!("stderr", client = ?client_id).in_scope(|| {
-                                error!("{}: exited without error", id_clone);
-                            });
-                        }
-                        let my_list = my_list.clone();
-                        let mut display_handle = display_handle.clone();
-                        let applet_tx_clone = applet_tx_clone.clone();
-                        let (c, client_socket) = get_client_sock(&mut display_handle);
-                        let raw_client_socket = client_socket.as_raw_fd();
-                        let mut applet_env = Vec::with_capacity(1);
-                        let mut fds: Vec<OwnedFd> = Vec::with_capacity(2);
-                        let should_restart = is_restarting;
-                        let security_context = if requests_wayland_display && should_restart {
-                            security_context_manager_clone.as_ref().and_then(
-                                |security_context_manager| {
-                                    let active_output = active_output.clone();
-
-                                    security_context_manager
-                                        .create_listener::<SpaceContainer>(&qh_clone)
-                                        .ok()
-                                        .inspect(|security_context| {
-                                            security_context.set_sandbox_engine(NAME.to_string());
-                                            security_context.set_app_id(id_clone.clone());
-                                            security_context.set_instance_id(format!(
-                                                "{}.{}",
-                                                id_clone, active_output
-                                            ));
-                                            security_context.commit();
-
-                                            let data =
-                                                security_context.data::<SecurityContext>().unwrap();
-                                            let privileged_socket =
-                                                data.conn.lock().unwrap().take().unwrap();
-                                            applet_env.push((
-                                                "X_PRIVILEGED_WAYLAND_SOCKET".to_string(),
-                                                privileged_socket.0.as_raw_fd().to_string(),
-                                            ));
-                                            fds.push(privileged_socket.0.into());
-                                        })
-                                },
-                            )
-                        } else {
-                            None
-                        };
-
-                        let args = args.clone();
-                        async move {
-                            if !should_restart {
-                                _ = pman.stop_process(key).await;
-                                return;
-                            }
-
-                            if is_notification_applet {
-                                let (tx, rx) = oneshot::channel();
-                                _ = applet_tx_clone
-                                    .send(AppletMsg::NeedNewNotificationFd(tx))
-                                    .await;
-                                let Ok(fd) = rx.await else {
-                                    error!("Failed to get new fd");
-                                    return;
-                                };
-                                if let Err(err) = pman
-                                    .update_process_env(
-                                        &key,
-                                        vec![(
-                                            "COSMIC_NOTIFICATIONS".to_string(),
-                                            fd.as_raw_fd().to_string(),
-                                        )],
-                                    )
-                                    .await
-                                {
-                                    error!("Failed to update process env: {}", err);
-                                    return;
-                                }
-                                fds.push(fd);
-                                fds.push(client_socket.into());
-                                if let Err(err) = pman.update_process_fds(&key, move || fds).await {
-                                    error!("Failed to update process fds: {}", err);
-                                    return;
-                                }
-                            } else {
-                                fds.push(client_socket.into());
-                                if let Err(err) = pman.update_process_fds(&key, move || fds).await {
-                                    error!("Failed to update process fds: {}", err);
-                                    return;
-                                }
-                            }
-
-                            let old_client_id = if let Some(old_client) = my_list
-                                .lock()
-                                .unwrap()
-                                .iter_mut()
-                                .find(|PanelClient { name, .. }| name == &id_clone)
-                            {
-                                let old_client_id = old_client.client.replace(c).map(|c| c.id());
-                                old_client.security_ctx = security_context;
-                                info!("Replaced the client socket");
-                                old_client_id
-                            } else {
-                                error!("Failed to find matching client... {}", &id_clone);
-                                None
-                            };
-                            if let Some(old_client_id) = old_client_id {
-                                let _ = applet_tx_clone
-                                    .send(AppletMsg::ClientSocketPair(old_client_id))
-                                    .await;
-                            }
-
-                            applet_env.retain(|(k, _)| k.as_str() != "WAYLAND_SOCKET");
-                            applet_env.push((
-                                "WAYLAND_SOCKET".to_string(),
-                                raw_client_socket.to_string(),
-                            ));
-
-                            let mut args = args.clone();
-                            if is_flatpak {
-                                args.retain(|arg| !arg.contains("WAYLAND_SOCKET"));
-                                args.insert(
-                                    args.len().saturating_sub(2),
-                                    format!("--env=WAYLAND_SOCKET={}", raw_client_socket),
-                                );
-                            }
-                            let _ = pman.update_process_env(&key, applet_env.clone()).await;
-                            let _ = pman.update_process_args(&key, args).await;
-                        }
-                    });
-
-                let msg = if is_notification_applet {
-                    AppletMsg::NewNotificationsProcess(self.id(), process, applet_env, fds)
-                } else {
-                    process = process.with_fds(move || fds);
-
-                    AppletMsg::NewProcess(self.id(), process.with_env(applet_env))
-                };
-                match self.shared.applet_tx.try_send(msg) {
-                    Ok(_) => {},
-                    Err(e) => error!("{e}"),
-                };
-            }
-
-            info!("Done spawning applets");
-            Ok(())
-        } else {
-            anyhow::bail!("Clients have already been spawned!");
-        }
+        let config = self.config.clone();
+        self.update_applet_clients(&config, &mut display, qh, security_context_manager.as_ref());
+        info!("Done spawning applets");
+        Ok(())
     }
 
     fn destroy(&mut self) {
@@ -1535,95 +1092,20 @@ impl WrapperSpace for PanelSpace {
         } else if !matches!(self.config.output, CosmicPanelOuput::Active) {
             bail!("output does not match config");
         }
-        let dimensions: Size<i32, Logical> =
-            self.constrain_dim((0, 0).into(), Some(self.gap() as u32));
 
-        let layer = match self.config().layer() {
-            zwlr_layer_shell_v1::Layer::Background => Layer::Background,
-            zwlr_layer_shell_v1::Layer::Bottom => Layer::Bottom,
-            zwlr_layer_shell_v1::Layer::Top => Layer::Top,
-            zwlr_layer_shell_v1::Layer::Overlay => Layer::Overlay,
-            _ => bail!("Invalid layer"),
-        };
-
-        let surface = compositor_state.create_surface(qh);
-        let client_surface = layer_state.create_layer_surface(
-            qh,
-            surface,
-            layer,
-            Some(self.config.name.clone()),
+        let config = self.config.clone();
+        self.create_layer_surface(
+            &config,
             c_output.as_ref(),
-        );
-        // client_surface.set_margin(margin.top, margin.right, margin.bottom,
-        // margin.left);
-        client_surface.set_keyboard_interactivity(match self.config.keyboard_interactivity {
-            xdg_shell_wrapper_config::KeyboardInteractivity::None => KeyboardInteractivity::None,
-            xdg_shell_wrapper_config::KeyboardInteractivity::Exclusive => {
-                KeyboardInteractivity::Exclusive
-            },
-            xdg_shell_wrapper_config::KeyboardInteractivity::OnDemand => {
-                KeyboardInteractivity::OnDemand
-            },
-        });
-        client_surface.set_size(dimensions.w.try_into().unwrap(), dimensions.h.try_into().unwrap());
-
-        client_surface.set_anchor(self.config.anchor.into());
-
-        let input_region = Region::new(compositor_state)?;
-        client_surface.wl_surface().set_input_region(Some(input_region.wl_region()));
-        self.input_region.replace(input_region);
-        self.compositor_state = Some(compositor_state.clone());
-
-        let fractional_scale =
-            fractional_scale_manager.map(|f| f.fractional_scaling(client_surface.wl_surface(), qh));
-
-        let viewport = viewport.map(|v| v.get_viewport(client_surface.wl_surface(), qh));
-
-        client_surface.commit();
-        if let Some(notify) = self.overlap_notify.as_ref() {
-            let notification = notify.notify.notify_on_overlap(
-                match client_surface.kind() {
-                    sctk::shell::wlr_layer::SurfaceKind::Wlr(zwlr_layer_surface_v1) => {
-                        zwlr_layer_surface_v1
-                    },
-                    _ => unimplemented!(),
-                },
-                qh,
-                OverlapNotificationV1 { surface: client_surface.wl_surface().clone() },
-            );
-            self.notification_subscription = Some(notification);
-        }
-
-        let next_render_event = Rc::new(Cell::new(Some(SpaceEvent::WaitConfigure {
-            first: true,
-            width: dimensions.w,
-            height: dimensions.h,
-        })));
+            compositor_state,
+            fractional_scale_manager,
+            viewport,
+            layer_state,
+            qh,
+        )?;
 
         self.output =
             izip!(c_output.into_iter(), s_output.into_iter(), output_info.as_ref().cloned()).next();
-        if let Some(blur_manager) = self.blur_manager.as_ref() {
-            self.blur_surface =
-                Some(blur_manager.get_background_effect(client_surface.wl_surface(), &qh, ()));
-            self.corner_radius_wlr =
-                self.corner_radius_manager.as_ref().filter(|m| m.version() >= 2).map(|m| {
-                    m.get_corner_radius_layer(
-                        match client_surface.kind() {
-                            SurfaceKind::Wlr(w) => w,
-                            _ => unimplemented!(),
-                        },
-                        &qh,
-                        (),
-                    )
-                });
-        }
-        self.layer = Some(client_surface);
-        self.layer_fractional_scale = fractional_scale;
-        self.layer_viewport = viewport;
-        self.dimensions = dimensions;
-        self.space_event = next_render_event;
-        self.is_dirty = true;
-        self.needs_layout = true;
         self.left_overflow_button_id = id::Id::new(format!("left_overflow_button_{}", self.id()));
         self.right_overflow_button_id = id::Id::new(format!("right_overflow_button_{}", self.id()));
         self.center_overflow_button_id =
@@ -1791,7 +1273,7 @@ impl WrapperSpace for PanelSpace {
             }
 
             self.container_length = 1;
-            self.dimensions = Size::new(1, 1);
+            self.dimensions = smithay::utils::Size::new(1, 1);
             self.pending_dimensions =
                 Some(if self.config.is_horizontal() { (0, 1) } else { (1, 0) }.into());
             self.clear();

@@ -21,9 +21,9 @@ sctk = { package = "smithay-client-toolkit", version = "0.20.0", features = [
     "xkbcommon",
 ] }
 
-[patch."https://github.com/pop-os/cosmic-protocols"]
-cctk = { package = "cosmic-client-toolkit", git = "https://github.com/pop-os//cosmic-protocols", rev = "32283d7" }
-cosmic-protocols = { git = "https://github.com/pop-os//cosmic-protocols", rev = "32283d7" }
+# [patch."https://github.com/pop-os/cosmic-protocols"]
+# cctk = { package = "cosmic-client-toolkit", path = "../cosmic-protocols/client-toolkit" }
+# cosmic-protocols = { path = "../cosmic-protocols" }
 
 # [patch."https://github.com/pop-os/xdg-shell-wrapper"]
 # xdg-shell-wrapper-config = { path = "../xdg-shell-wrapper/xdg-shell-wrapper-config" }
