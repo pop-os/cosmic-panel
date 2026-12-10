@@ -150,9 +150,9 @@ fn blur_hook<D: 'static + BlurHandler>(state: &mut D, _dh: &DisplayHandle, surfa
         let mut blur_state = states.cached_state.get::<ComputedBlurRegionCachedState>();
         let pending = blur_state.pending().clone();
         if *blur_state.current() != pending {
-            return None;
-        } else {
             return Some(pending);
+        } else {
+            return None;
         }
     });
     if let Some(region) = region {
