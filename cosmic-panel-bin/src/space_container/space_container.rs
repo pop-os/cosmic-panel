@@ -272,8 +272,9 @@ impl SpaceContainer {
         } else {
             self.space_list.iter().filter(|s| s.config.name == entry.name).count()
         } as isize;
-
+        let saved_unchanged = self.config.config_list.contains(&entry);
         if force_output.is_none()
+            && saved_unchanged
             && self.space_list.iter_mut().any(|s| {
                 let ret = if matches!(entry.output, CosmicPanelOuput::All) {
                     entry.output = s.config.output.clone();
@@ -591,6 +592,15 @@ impl SpaceContainer {
                     self.space_list.push(space);
                 }
             }
+        }
+        if let Err(err) = self.refresh_output_placement(
+            compositor_state,
+            fractional_scale_manager,
+            viewport,
+            layer_state,
+            qh,
+        ) {
+            tracing::warn!("Failed to refresh panel placement: {err}");
         }
         self.apply_current_maximized_state();
         self.apply_toplevel_changes();
