@@ -148,161 +148,22 @@ impl WrapperSpace for SpaceContainer {
             None => return Ok(()), // already created and set up
         };
 
-        let output_name = match output_info.name.clone() {
-            Some(n) => n,
-            None => anyhow::bail!("Output missing name"),
-        };
+        if output_info.name.is_none() {
+            anyhow::bail!("Output missing name");
+        }
         self.outputs.push((c_output.clone(), s_output.clone(), output_info.clone()));
 
-        let cur = self.cur_theme();
-        let dark = self.dark_theme.clone();
-        let light = self.light_theme.clone();
-        let blur_manager = self.blur_manager.clone();
-        // TODO error handling
-        // create the spaces that are configured to use this output, including
-        // spaces configured for All
-        let mut new_spaces =
-            self.config
-                .configs_for_output(&output_name)
-                .into_iter()
-                .filter_map(|config| match &config.output {
-                    CosmicPanelOuput::All => {
-                        let c = match config.background {
-                            CosmicPanelBackground::ThemeDefault
-                            | CosmicPanelBackground::Color(_) => cur.clone(),
-                            CosmicPanelBackground::Dark => dark.clone(),
-                            CosmicPanelBackground::Light => light.clone(),
-                        };
-                        let mut s = if let Some(s) = self.space_list.iter_mut().position(|s| {
-                            s.config.name == config.name
-                                && Some(&c_output) == s.output.as_ref().map(|o| &o.0)
-                        }) {
-                            self.space_list.remove(s)
-                        } else {
-                            let mut s = PanelSpace::new(
-                                config.clone(),
-                                &self.shared,
-                                c,
-                                self.s_display.clone().unwrap(),
-                                conn,
-                                qh,
-                                self.corner_radius_manager.as_ref(),
-                            );
-                            s.setup(
-                                compositor_state,
-                                fractional_scale_manager,
-                                self.shared.security_context_manager.borrow().clone(),
-                                viewport,
-                                layer_state,
-                                conn,
-                                qh,
-                                self.overlap_notify.clone(),
-                            );
-                            if let Some(s_display) = self.s_display.as_ref() {
-                                s.set_display_handle(s_display.clone());
-                            }
-                            s
-                        };
-                        s.setup(
-                            compositor_state,
-                            fractional_scale_manager,
-                            self.shared.security_context_manager.borrow().clone(),
-                            viewport,
-                            layer_state,
-                            conn,
-                            qh,
-                            self.overlap_notify.clone(),
-                        );
-
-                        s.enable_blur_capacity(blur_manager.as_ref());
-
-                        if s.new_output(
-                            compositor_state,
-                            fractional_scale_manager,
-                            viewport,
-                            layer_state,
-                            conn,
-                            qh,
-                            Some(c_output.clone()),
-                            Some(s_output.clone()),
-                            Some(output_info.clone()),
-                        )
-                        .is_ok()
-                        {
-                            Some(s)
-                        } else {
-                            None
-                        }
-                    },
-                    CosmicPanelOuput::Name(name) if name == &output_name => {
-                        let mut s = if let Some(s) = self.space_list.iter_mut().position(|s| {
-                            s.config.name == config.name && config.output == s.config.output
-                        }) {
-                            self.space_list.remove(s)
-                        } else {
-                            let mut s = PanelSpace::new(
-                                config.clone(),
-                                &self.shared,
-                                match config.background {
-                                    CosmicPanelBackground::ThemeDefault
-                                    | CosmicPanelBackground::Color(_) => cur.clone(),
-                                    CosmicPanelBackground::Dark => dark.clone(),
-                                    CosmicPanelBackground::Light => light.clone(),
-                                },
-                                self.s_display.clone().unwrap(),
-                                conn,
-                                qh,
-                                self.corner_radius_manager.as_ref(),
-                            );
-                            s.setup(
-                                compositor_state,
-                                fractional_scale_manager,
-                                self.shared.security_context_manager.borrow().clone(),
-                                viewport,
-                                layer_state,
-                                conn,
-                                qh,
-                                self.overlap_notify.clone(),
-                            );
-
-                            if let Some(s_display) = self.s_display.as_ref() {
-                                s.set_display_handle(s_display.clone());
-                            }
-                            s
-                        };
-                        s.enable_blur_capacity(blur_manager.as_ref());
-                        if s.new_output(
-                            compositor_state,
-                            fractional_scale_manager,
-                            viewport,
-                            layer_state,
-                            conn,
-                            qh,
-                            Some(c_output.clone()),
-                            Some(s_output.clone()),
-                            Some(output_info.clone()),
-                        )
-                        .is_ok()
-                        {
-                            Some(s)
-                        } else {
-                            None
-                        }
-                    },
-                    _ => None,
-                })
-                .collect_vec();
-        self.space_list.append(&mut new_spaces);
-        // add output to space
-        for s in &mut self.space_list {
-            s.space.map_output(&s_output, output_info.location);
-        }
-        if self.maximized_outputs().iter().any(|o| o == &c_output) {
-            self.apply_maximized(&c_output, true);
-        }
-        self.apply_toplevel_changes();
-
-        Ok(())
+        self.place_panels_on_output(
+            compositor_state,
+            fractional_scale_manager,
+            viewport,
+            layer_state,
+            conn,
+            qh,
+            c_output,
+            s_output,
+            output_info,
+        )
     }
 
     fn add_window(&mut self, s_top_level: smithay::desktop::Window) {
@@ -772,6 +633,7 @@ impl WrapperSpace for SpaceContainer {
     ) -> anyhow::Result<()> {
         self.outputs.retain(|o| o.0 != c_output);
         self.space_list.retain(|s| s.output.as_ref().map(|o| &o.0) != Some(&c_output));
+        let _ = self.shared.panel_tx.send(crate::PanelCalloopMsg::RefreshOutputPlacement);
         Ok(())
     }
 
@@ -783,16 +645,14 @@ impl WrapperSpace for SpaceContainer {
     ) -> anyhow::Result<bool> {
         self.outputs.retain(|o| o.0 != c_output);
         self.outputs.push((c_output.clone(), s_output.clone(), info.clone()));
-        let mut found = false;
         for s in &mut self.space_list {
             if s.output.as_ref().map(|o| &o.0) == Some(&c_output) {
                 let _ = s.update_output(c_output.clone(), s_output.clone(), info.clone());
-                found = true;
             }
         }
         self.apply_toplevel_changes();
 
-        Ok(found)
+        Ok(true) //always reports it handled, since placement is now done by the refresh_output_placement
     }
 
     fn frame(&mut self, surface: &c_wl_surface::WlSurface, time: u32) {
@@ -833,5 +693,252 @@ impl WrapperSpace for SpaceContainer {
         _new_transform: cctk::sctk::reexports::client::protocol::wl_output::Transform,
     ) {
         // TODO handle the preferred transform
+    }
+}
+
+impl SpaceContainer {
+    fn place_panels_on_output(
+        &mut self,
+        compositor_state: &CompositorState,
+        fractional_scale_manager: Option<&FractionalScalingManager>,
+        viewport: Option<&ViewporterState>,
+        layer_state: &mut LayerShell,
+        conn: &Connection,
+        qh: &QueueHandle<GlobalState>,
+        c_output: WlOutput,
+        s_output: Output,
+        output_info: OutputInfo,
+    ) -> anyhow::Result<()> {
+        let output_name = match output_info.name.clone() {
+            Some(n) => n,
+            None => anyhow::bail!("Output missing name"),
+        };
+        let mut configs: Vec<_> = self
+            .config
+            .config_list
+            .iter()
+            .filter_map(|saved| {
+                let already_placed = self.space_list.iter().any(|space| {
+                    space.config.name == saved.name
+                        && space.output.as_ref().is_some_and(|(output, ..)| output == &c_output)
+                });
+
+                if already_placed {
+                    return None;
+                }
+
+                let output = match &saved.output {
+                    CosmicPanelOuput::All => CosmicPanelOuput::All,
+                    CosmicPanelOuput::Name(name) if name == &output_name => saved.output.clone(),
+                    CosmicPanelOuput::Name(name)
+                        if !self
+                            .outputs
+                            .iter()
+                            .any(|(_, _, info)| info.name.as_deref() == Some(name.as_str())) =>
+                    {
+                        CosmicPanelOuput::All
+                    },
+                    _ => return None,
+                };
+
+                let mut config = saved.clone();
+                config.output = output;
+                Some(config)
+            })
+            .collect();
+        configs.sort_by_key(|config| std::cmp::Reverse(config.get_priority()));
+        let cur = self.cur_theme();
+        let dark = self.dark_theme.clone();
+        let light = self.light_theme.clone();
+        let blur_manager = self.blur_manager.clone();
+        // TODO error handling
+        // create the spaces that are configured to use this output, including
+        // spaces configured for All
+        let mut new_spaces = configs
+            .iter()
+            .filter_map(|config| match &config.output {
+                CosmicPanelOuput::All => {
+                    let c = match config.background {
+                        CosmicPanelBackground::ThemeDefault | CosmicPanelBackground::Color(_) => {
+                            cur.clone()
+                        },
+                        CosmicPanelBackground::Dark => dark.clone(),
+                        CosmicPanelBackground::Light => light.clone(),
+                    };
+                    let mut s = if let Some(s) = self.space_list.iter_mut().position(|s| {
+                        s.config.name == config.name
+                            && Some(&c_output) == s.output.as_ref().map(|o| &o.0)
+                    }) {
+                        self.space_list.remove(s)
+                    } else {
+                        let mut s = PanelSpace::new(
+                            config.clone(),
+                            &self.shared,
+                            c,
+                            self.s_display.clone().unwrap(),
+                            conn,
+                            qh,
+                            self.corner_radius_manager.as_ref(),
+                        );
+                        s.setup(
+                            compositor_state,
+                            fractional_scale_manager,
+                            self.shared.security_context_manager.borrow().clone(),
+                            viewport,
+                            layer_state,
+                            conn,
+                            qh,
+                            self.overlap_notify.clone(),
+                        );
+                        if let Some(s_display) = self.s_display.as_ref() {
+                            s.set_display_handle(s_display.clone());
+                        }
+                        s
+                    };
+                    s.setup(
+                        compositor_state,
+                        fractional_scale_manager,
+                        self.shared.security_context_manager.borrow().clone(),
+                        viewport,
+                        layer_state,
+                        conn,
+                        qh,
+                        self.overlap_notify.clone(),
+                    );
+
+                    s.enable_blur_capacity(blur_manager.as_ref());
+
+                    if s.new_output(
+                        compositor_state,
+                        fractional_scale_manager,
+                        viewport,
+                        layer_state,
+                        conn,
+                        qh,
+                        Some(c_output.clone()),
+                        Some(s_output.clone()),
+                        Some(output_info.clone()),
+                    )
+                    .is_ok()
+                    {
+                        Some(s)
+                    } else {
+                        None
+                    }
+                },
+                CosmicPanelOuput::Name(name) if name == &output_name => {
+                    let mut s = if let Some(s) = self.space_list.iter_mut().position(|s| {
+                        s.config.name == config.name && config.output == s.config.output
+                    }) {
+                        self.space_list.remove(s)
+                    } else {
+                        let mut s = PanelSpace::new(
+                            config.clone(),
+                            &self.shared,
+                            match config.background {
+                                CosmicPanelBackground::ThemeDefault
+                                | CosmicPanelBackground::Color(_) => cur.clone(),
+                                CosmicPanelBackground::Dark => dark.clone(),
+                                CosmicPanelBackground::Light => light.clone(),
+                            },
+                            self.s_display.clone().unwrap(),
+                            conn,
+                            qh,
+                            self.corner_radius_manager.as_ref(),
+                        );
+                        s.setup(
+                            compositor_state,
+                            fractional_scale_manager,
+                            self.shared.security_context_manager.borrow().clone(),
+                            viewport,
+                            layer_state,
+                            conn,
+                            qh,
+                            self.overlap_notify.clone(),
+                        );
+
+                        if let Some(s_display) = self.s_display.as_ref() {
+                            s.set_display_handle(s_display.clone());
+                        }
+                        s
+                    };
+                    s.enable_blur_capacity(blur_manager.as_ref());
+                    if s.new_output(
+                        compositor_state,
+                        fractional_scale_manager,
+                        viewport,
+                        layer_state,
+                        conn,
+                        qh,
+                        Some(c_output.clone()),
+                        Some(s_output.clone()),
+                        Some(output_info.clone()),
+                    )
+                    .is_ok()
+                    {
+                        Some(s)
+                    } else {
+                        None
+                    }
+                },
+                _ => None,
+            })
+            .collect_vec();
+
+        for config in &configs {
+            let preferred_display_returned = matches!(
+                &config.output,
+                CosmicPanelOuput::Name(name) if name == &output_name
+            );
+            let created_on_preferred_display =
+                new_spaces.iter().any(|space| space.config.name == config.name);
+
+            if preferred_display_returned && created_on_preferred_display {
+                self.space_list.retain(|space| {
+                    let on_another_display =
+                        space.output.as_ref().is_some_and(|(output, ..)| output != &c_output);
+
+                    !(space.config.name == config.name && on_another_display)
+                });
+            }
+        }
+        self.space_list.append(&mut new_spaces);
+        // add output to space
+        for s in &mut self.space_list {
+            s.space.map_output(&s_output, output_info.location);
+        }
+        if self.maximized_outputs().iter().any(|o| o == &c_output) {
+            self.apply_maximized(&c_output, true);
+        }
+        self.apply_toplevel_changes();
+        Ok(())
+    }
+
+    pub(crate) fn refresh_output_placement(
+        &mut self,
+        compositor_state: &CompositorState,
+        fractional_scale_manager: Option<&FractionalScalingManager>,
+        viewport: Option<&ViewporterState>,
+        layer_state: &mut LayerShell,
+        qh: &QueueHandle<GlobalState>,
+    ) -> anyhow::Result<()> {
+        let Some(conn) = self.connection.clone() else {
+            return Ok(());
+        };
+
+        for (c_output, s_output, output_info) in self.outputs.clone() {
+            self.place_panels_on_output(
+                compositor_state,
+                fractional_scale_manager,
+                viewport,
+                layer_state,
+                &conn,
+                qh,
+                c_output,
+                s_output,
+                output_info,
+            )?;
+        }
+        Ok(())
     }
 }
