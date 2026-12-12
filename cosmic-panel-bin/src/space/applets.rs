@@ -182,7 +182,13 @@ impl PanelSpace {
                     continue;
                 }
 
-                let (client, stream) = get_client_sock(display);
+                let (client, stream) = match get_client_sock(display) {
+                    Ok(pair) => pair,
+                    Err(err) => {
+                        error!(?err, "Failed to create a connection for applet {}", name);
+                        continue;
+                    },
+                };
                 let mut panel_client = PanelClient::new(name.clone(), None, client, Some(stream));
                 match AppletDesktopEntry::find(&name, &locales) {
                     Some(entry) => {
@@ -329,12 +335,19 @@ impl PanelSpace {
             return;
         };
 
+        let (client, stream) = match get_client_sock(display) {
+            Ok(pair) => pair,
+            Err(err) => {
+                error!(?err, "Failed to restart applet {}", name);
+                return;
+            },
+        };
+
         info!("Restarting applet {} of panel {}", name, panel_id);
         let _ = applet_tx.try_send(AppletMsg::StopApplet(panel_id.clone(), name.to_string()));
 
         // The restarted applet gets a new connection to the panel.
         let old_client_id = panel_client.client.as_ref().map(|c| c.id());
-        let (client, stream) = get_client_sock(display);
         panel_client.client = Some(client);
         panel_client.stream = Some(stream);
         panel_client.security_ctx = None;
@@ -572,7 +585,13 @@ fn start_applet_process(
 
                 // The restarted applet gets a new connection to the panel.
                 let mut display_handle = display_handle;
-                let (c, client_socket) = get_client_sock(&mut display_handle);
+                let (c, client_socket) = match get_client_sock(&mut display_handle) {
+                    Ok(pair) => pair,
+                    Err(err) => {
+                        error!(?err, "Failed to create a connection for applet {}", name);
+                        return;
+                    },
+                };
                 let raw_client_socket = client_socket.as_raw_fd();
 
                 let old_client_id = if let Some(old_client) = clients
