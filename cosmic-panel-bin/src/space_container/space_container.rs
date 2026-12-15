@@ -190,6 +190,10 @@ impl SpaceContainer {
         self.space_list.iter().find(|space| super::space_has_client(space, client))
     }
 
+    pub fn render_stuck(&self) -> Option<&str> {
+        self.space_list.iter().find(|s| s.render_stuck()).map(|s| s.config.name.as_str())
+    }
+
     pub fn cleanup_client(&mut self, old_client_id: ClientId) {
         for s in &mut self.space_list {
             // cleanup leftover windows
