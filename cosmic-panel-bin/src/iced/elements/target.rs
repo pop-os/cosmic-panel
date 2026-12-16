@@ -270,6 +270,17 @@ impl KeyboardTarget<GlobalState> for SpaceTarget {
     ) {
         self.inner_keyboard_target().modifiers(seat, data, modifiers, serial)
     }
+
+    fn key_repeat(
+        &self,
+        seat: &Seat<GlobalState>,
+        data: &mut GlobalState,
+        key: smithay::input::keyboard::KeysymHandle<'_>,
+        serial: smithay::utils::Serial,
+        time: InputTime,
+    ) {
+        self.inner_keyboard_target().key_repeat(seat, data, key, serial, time)
+    }
 }
 
 // TODO Iced touch events

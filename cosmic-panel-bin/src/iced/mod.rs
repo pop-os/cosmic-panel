@@ -676,6 +676,17 @@ impl<P: Program + Send + 'static> KeyboardTarget<GlobalState> for IcedElement<P>
         internal.state.queue_event(Event::Keyboard(KeyboardEvent::ModifiersChanged(mods)));
         let _ = internal.update(true);
     }
+
+    fn key_repeat(
+        &self,
+        _seat: &Seat<GlobalState>,
+        _data: &mut GlobalState,
+        _key: KeysymHandle<'_>,
+        _serial: Serial,
+        _time: InputTime,
+    ) {
+        // TODO convert keys
+    }
 }
 
 impl<P: Program + Send + 'static> TouchTarget<GlobalState> for IcedElement<P> {

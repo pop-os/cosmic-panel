@@ -164,11 +164,29 @@ impl KeyboardHandler for GlobalState {
         &mut self,
         _conn: &sctk::reexports::client::Connection,
         _qh: &sctk::reexports::client::QueueHandle<Self>,
-        _keyboard: &sctk::reexports::client::protocol::wl_keyboard::WlKeyboard,
+        keyboard: &sctk::reexports::client::protocol::wl_keyboard::WlKeyboard,
         _serial: u32,
-        _event: sctk::seat::keyboard::KeyEvent,
+        event: sctk::seat::keyboard::KeyEvent,
     ) {
-        // TODO
+        let Some(kbd) = self
+            .server_state
+            .seats
+            .iter()
+            .find(|SeatPair { client, .. }| {
+                client.kbd.as_ref().map(|k| k == keyboard).unwrap_or(false)
+            })
+            .and_then(|seat| seat.server.seat.get_keyboard())
+        else {
+            return;
+        };
+
+        let _ = kbd.input_repeat::<(), _>(
+            self,
+            KeyCode::new(event.raw_code.saturating_add(8)),
+            SERIAL_COUNTER.next_serial(),
+            InputTime::from_millis(event.time),
+            move |_, _, _| FilterResult::Forward,
+        );
     }
 
     fn release_key(
