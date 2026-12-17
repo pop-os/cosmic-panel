@@ -75,8 +75,8 @@ impl OutputHandler for GlobalState {
 
     fn update_output(
         &mut self,
-        conn: &Connection,
-        qh: &QueueHandle<Self>,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
         output: wl_output::WlOutput,
     ) {
         let info = match self.output_state().info(&output) {
@@ -84,19 +84,7 @@ impl OutputHandler for GlobalState {
             _ => return,
         };
 
-        let GlobalState {
-            client_state:
-                ClientState {
-                    compositor_state,
-                    layer_state,
-                    fractional_scaling_manager,
-                    viewporter_state,
-                    ..
-                },
-            server_state: ServerState { display_handle, .. },
-            space,
-            ..
-        } = self;
+        let GlobalState { space, .. } = self;
 
         let config = space.config();
         let configured_outputs = match config.outputs() {
@@ -110,22 +98,6 @@ impl OutputHandler for GlobalState {
             let res = space.update_output(output.clone(), saved_output.1.clone(), info.clone());
             if let Err(err) = res {
                 error!("{}", err);
-            } else if matches!(res, Ok(false)) {
-                let s_output = c_output_as_s_output(display_handle, &info);
-
-                if let Err(err) = space.new_output(
-                    compositor_state,
-                    fractional_scaling_manager.as_ref(),
-                    viewporter_state.as_ref(),
-                    layer_state,
-                    conn,
-                    qh,
-                    Some(output),
-                    Some(s_output.0),
-                    Some(info),
-                ) {
-                    warn!("{}", err);
-                }
             }
         }
     }

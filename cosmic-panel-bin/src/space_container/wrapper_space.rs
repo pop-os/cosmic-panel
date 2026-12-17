@@ -642,7 +642,7 @@ impl WrapperSpace for SpaceContainer {
         c_output: WlOutput,
         s_output: Output,
         info: OutputInfo,
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<()> {
         self.outputs.retain(|o| o.0 != c_output);
         self.outputs.push((c_output.clone(), s_output.clone(), info.clone()));
         for s in &mut self.space_list {
@@ -651,8 +651,7 @@ impl WrapperSpace for SpaceContainer {
             }
         }
         self.apply_toplevel_changes();
-
-        Ok(true) //always reports it handled, since placement is now done by the refresh_output_placement
+        Ok(())
     }
 
     fn frame(&mut self, surface: &c_wl_surface::WlSurface, time: u32) {
