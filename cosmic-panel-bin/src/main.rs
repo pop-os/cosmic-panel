@@ -193,15 +193,13 @@ fn main() -> Result<()> {
                     },
                     PanelCalloopMsg::RefreshOutputPlacement => {
                         let client = &mut state.client_state;
-                        if let Err(err) = state.space.refresh_output_placement(
+                        state.space.refresh_output_placement(
                             &client.compositor_state,
                             client.fractional_scaling_manager.as_ref(),
                             client.viewporter_state.as_ref(),
                             &mut client.layer_state,
                             &client.queue_handle,
-                        ) {
-                            warn!("Failed to refresh panel placement: {err}");
-                        }
+                        );
                     },
                 },
                 calloop::channel::Event::Closed => {},

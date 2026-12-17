@@ -920,13 +920,13 @@ impl SpaceContainer {
         viewport: Option<&ViewporterState>,
         layer_state: &mut LayerShell,
         qh: &QueueHandle<GlobalState>,
-    ) -> anyhow::Result<()> {
+    ) {
         let Some(conn) = self.connection.clone() else {
-            return Ok(());
+            return;
         };
 
         for (c_output, s_output, output_info) in self.outputs.clone() {
-            self.place_panels_on_output(
+            if let Err(err) = self.place_panels_on_output(
                 compositor_state,
                 fractional_scale_manager,
                 viewport,
@@ -936,8 +936,9 @@ impl SpaceContainer {
                 c_output,
                 s_output,
                 output_info,
-            )?;
+            ) {
+                tracing::error!("Failed to place panels on output: {err}");
+            }
         }
-        Ok(())
     }
 }

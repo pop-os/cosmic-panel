@@ -597,15 +597,13 @@ impl SpaceContainer {
                 }
             }
         }
-        if let Err(err) = self.refresh_output_placement(
+        self.refresh_output_placement(
             compositor_state,
             fractional_scale_manager,
             viewport,
             layer_state,
             qh,
-        ) {
-            tracing::warn!("Failed to refresh panel placement: {err}");
-        }
+        );
         self.apply_current_maximized_state();
         self.apply_toplevel_changes();
     }
