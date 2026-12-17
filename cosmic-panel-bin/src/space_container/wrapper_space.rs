@@ -153,7 +153,7 @@ impl WrapperSpace for SpaceContainer {
         }
         self.outputs.push((c_output.clone(), s_output.clone(), output_info.clone()));
 
-        self.place_panels_on_output(
+        let result = self.place_panels_on_output(
             compositor_state,
             fractional_scale_manager,
             viewport,
@@ -163,7 +163,10 @@ impl WrapperSpace for SpaceContainer {
             c_output,
             s_output,
             output_info,
-        )
+            false,
+        );
+        let _ = self.shared.panel_tx.send(crate::PanelCalloopMsg::RefreshOutputPlacement);
+        result
     }
 
     fn add_window(&mut self, s_top_level: smithay::desktop::Window) {
@@ -707,6 +710,7 @@ impl SpaceContainer {
         c_output: WlOutput,
         s_output: Output,
         output_info: OutputInfo,
+        fallback_allowed: bool,
     ) -> anyhow::Result<()> {
         let output_name = match output_info.name.clone() {
             Some(n) => n,
@@ -730,10 +734,10 @@ impl SpaceContainer {
                     CosmicPanelOuput::All => CosmicPanelOuput::All,
                     CosmicPanelOuput::Name(name) if name == &output_name => saved.output.clone(),
                     CosmicPanelOuput::Name(name)
-                        if !self
-                            .outputs
-                            .iter()
-                            .any(|(_, _, info)| info.name.as_deref() == Some(name.as_str())) =>
+                        if fallback_allowed
+                            && !self.outputs.iter().any(|(_, _, info)| {
+                                info.name.as_deref() == Some(name.as_str())
+                            }) =>
                     {
                         CosmicPanelOuput::All
                     },
@@ -936,6 +940,7 @@ impl SpaceContainer {
                 c_output,
                 s_output,
                 output_info,
+                true,
             ) {
                 tracing::error!("Failed to place panels on output: {err}");
             }
