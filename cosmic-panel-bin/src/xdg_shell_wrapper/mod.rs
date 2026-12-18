@@ -138,6 +138,10 @@ pub fn run(
 
         event_loop.dispatch(dispatch_timeout, &mut global_state)?;
 
+        if let Some(err) = global_state.client_state.connection.backend().last_error() {
+            bail!("wayland connection is dead, exiting so the session can restart us: {err}");
+        }
+
         // rendering
         {
             let space = &mut global_state.space;
