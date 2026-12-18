@@ -1037,7 +1037,7 @@ impl WrapperSpace for PanelSpace {
         c_output: c_wl_output::WlOutput,
         s_output: Output,
         info: OutputInfo,
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<()> {
         let old = self.output.replace((c_output, s_output, info.clone()));
 
         if old.is_some_and(|old| old.2.logical_size != info.logical_size) {
@@ -1049,7 +1049,7 @@ impl WrapperSpace for PanelSpace {
             self.pending_dimensions = Some((width, height).into());
             self.clear();
         }
-        Ok(true)
+        Ok(())
     }
 
     fn new_output(

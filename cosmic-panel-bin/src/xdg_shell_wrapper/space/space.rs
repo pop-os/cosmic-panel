@@ -125,7 +125,7 @@ pub trait WrapperSpace {
         c_output: c_wl_output::WlOutput,
         s_output: Output,
         info: OutputInfo,
-    ) -> anyhow::Result<bool>;
+    ) -> anyhow::Result<()>;
 
     /// remove the configured output from the space
     fn output_leave(

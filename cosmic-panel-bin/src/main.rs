@@ -41,6 +41,7 @@ pub enum PanelCalloopMsg {
     RestartSpace(CosmicPanelConfig, WlOutput),
     MinimizeRect { output: String, applet_info: MinimizeApplet },
     UpdateToplevel(ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1),
+    RefreshOutputPlacement,
 }
 
 /// Access glibc malloc tunables.
@@ -189,6 +190,16 @@ fn main() -> Result<()> {
                     },
                     PanelCalloopMsg::MinimizeRect { output, applet_info } => {
                         minimize::set_rectangles(state, output, applet_info)
+                    },
+                    PanelCalloopMsg::RefreshOutputPlacement => {
+                        let client = &mut state.client_state;
+                        state.space.refresh_output_placement(
+                            &client.compositor_state,
+                            client.fractional_scaling_manager.as_ref(),
+                            client.viewporter_state.as_ref(),
+                            &mut client.layer_state,
+                            &client.queue_handle,
+                        );
                     },
                 },
                 calloop::channel::Event::Closed => {},

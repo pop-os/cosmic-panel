@@ -21,17 +21,7 @@ pub struct CosmicPanelContainerConfig {
 
 impl WrapperConfig for CosmicPanelContainerConfig {
     fn outputs(&self) -> WrapperOutput {
-        self.config_list.iter().fold(WrapperOutput::Name(vec![]), |mut acc, c| {
-            let c_output = c.outputs();
-            if matches!(acc, WrapperOutput::All) || matches!(c_output, WrapperOutput::All) {
-                return WrapperOutput::All;
-            } else if let (WrapperOutput::Name(mut new_n), WrapperOutput::Name(acc_vec)) =
-                (c_output, &mut acc)
-            {
-                acc_vec.append(&mut new_n);
-            }
-            acc
-        })
+        WrapperOutput::All
     }
 
     fn name(&self) -> &str {
